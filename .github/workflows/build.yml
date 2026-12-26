@@ -43,7 +43,7 @@ jobs:
               ZIP=$(find . -maxdepth 1 -type f -iname 'VEXORA*.zip' | sort | tail -n 1)
             fi
             if [ -z "$ZIP" ]; then
-              echo "ERROR: VEXORA source archive not found"
+              echo "::error::VEXORA source archive not found in the repository"
               ls -lah
               exit 1
             fi
@@ -79,8 +79,9 @@ jobs:
         shell: bash
         run: |
           set -e
+          set -o pipefail
           cd "$PROJECT_DIR"
-          gradle clean build --no-daemon --stacktrace
+          gradle clean build --no-daemon --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
       # 7. Проверяем созданный JAR
       - name: Verify JAR
@@ -119,6 +120,28 @@ jobs:
           path: output/*.jar
           if-no-files-found: error
 
+      # Показывает причину ошибки прямо на странице запуска
+      - name: Show build errors
+        if: failure()
+        shell: bash
+        run: |
+          [ -f build.log ] || exit 0
+          {
+            grep -A2 -E '\.java:[0-9]+: error' build.log | head -n 45
+            grep -A8 'What went wrong' build.log | head -n 30
+          } > errors.txt || true
+          [ -s errors.txt ] || tail -n 30 build.log > errors.txt
+
+          {
+            echo '### Ошибка сборки'
+            echo '```'
+            cat errors.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          MSG=$(head -c 3500 errors.txt | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::error title=VEXORA build::$MSG"
+
       # 9. Сохраняем отчёты сборки
       - name: Upload build reports
         if: always()
@@ -126,6 +149,7 @@ jobs:
         with:
           name: VEXORA-BUILD-REPORTS
           path: |
+            build.log
             **/build/reports/
             **/build/test-results/
           if-no-files-found: ignore
