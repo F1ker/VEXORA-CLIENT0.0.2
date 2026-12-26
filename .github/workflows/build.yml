@@ -31,36 +31,36 @@ jobs:
         with:
           gradle-version: '9.2.1'
 
-      # 4. Распаковываем исходники VEXORA
+      # 4. Находим исходники (распакованные или в архиве)
       - name: Extract VEXORA source
         shell: bash
         run: |
           set -e
 
-          if [ ! -f "build.gradle" ] && [ ! -f "build.gradle.kts" ]; then
-            ZIP="VEXORA-0.0.2 - Source.zip"
-            if [ ! -f "$ZIP" ]; then
-              ZIP=$(find . -maxdepth 1 -type f -iname 'VEXORA*.zip' | sort | tail -n 1)
+          if [ ! -f "build.gradle" ]; then
+            ARCHIVE="VEXORA-0.0.2 - Source.zip"
+            if [ ! -f "$ARCHIVE" ]; then
+              ARCHIVE=$(find . -maxdepth 1 -type f \( -iname 'VEXORA*.zip' -o -iname 'VEXORA*.rar' -o -iname 'VEXORA*.7z' \) | sort | tail -n 1)
             fi
-            if [ -z "$ZIP" ]; then
-              echo "::error::VEXORA source archive not found in the repository"
-              ls -lah
+            if [ -z "$ARCHIVE" ]; then
+              echo "::error::No build.gradle and no VEXORA archive. Files: $(ls -A | tr '\n' ' ')"
               exit 1
             fi
 
-            echo "Extracting $ZIP..."
-            mkdir -p extracted
-            unzip -oq "$ZIP" -d extracted
+            INFO="$(stat -c %s "$ARCHIVE") bytes, $(file -b "$ARCHIVE")"
+            echo "::notice::Archive: $ARCHIVE, $INFO"
+            # 7z открывает zip, rar и 7z даже с неверным расширением
+            if command -v 7z >/dev/null; then UNPACK="7z x -y -oextracted"; else UNPACK="unzip -oq -d extracted"; fi
+            if ! $UNPACK "$ARCHIVE"; then
+              echo "::error::Cannot open $ARCHIVE ($INFO). Upload the unpacked files instead."
+              exit 1
+            fi
           fi
 
-          BUILD_FILE=$(find . -type f \
-            \( -name build.gradle -o -name build.gradle.kts \) \
-            -not -path './.gradle/*' \
-            | head -n 1)
+          BUILD_FILE=$(find . -type f -name build.gradle -not -path './.gradle/*' | head -n 1)
 
           if [ -z "$BUILD_FILE" ]; then
-            echo "ERROR: Gradle build file not found!"
-            find . -maxdepth 5 -type f
+            echo "::error::build.gradle not found. Files: $(find . -maxdepth 4 -type f -not -path './.git/*' | head -n 20 | tr '\n' ' ')"
             exit 1
           fi
 
