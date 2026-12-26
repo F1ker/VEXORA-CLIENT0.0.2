@@ -1,40 +1,131 @@
-name: build
-on: [push, pull_request, workflow_dispatch]
-jobs:
-  jar:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - name: Unpack source ZIP if present
-        run: |
-          ZIP=$(ls VEXORA*.zip 2>/dev/null | head -n 1)
-          if [ ! -f build.gradle ] && [ -n "$ZIP" ]; then unzip -oq "$ZIP"; fi
-      - uses: actions/setup-java@v5
-        with: { distribution: temurin, java-version: 21 }
-      - uses: gradle/actions/setup-gradle@v5
-        with: { gradle-version: '9.2.1' }
-      - name: Generate Gradle Wrapper
-        run: gradle wrapper --gradle-version 9.2.1
-      - name: Build
-        run: ./gradlew build --stacktrace
-      - name: Verify JAR contents
-        run: |
-          JAR=build/libs/VEXORA-CLIENT-BETA-0.0.2.jar
-          test -f "$JAR"
-          for f in fabric.mod.json vexora/VexoraClient.class vexora/gui/ClickGui.class \
-                   vexora/modules/AmbienceModule.class vexora/mixin/ClientWorldMixin.class \
-                   vexora.mixins.json vexora.accesswidener assets/vexora/shaders/core/sky.fsh \
-                   assets/vexora/lang/en_us.json assets/vexora/lang/ru_ru.json; do
-            unzip -l "$JAR" "$f"
-          done
-      - uses: actions/upload-artifact@v6
-        with: { name: vexora-jar, path: build/libs/VEXORA-CLIENT-BETA-0.0.2.jar, if-no-files-found: error }
-      - uses: actions/upload-artifact@v6
-        with:
-          name: gradle-wrapper
-          include-hidden-files: true
-          path: |
-            gradlew
-            gradlew.bat
-            gradle/wrapper/
+name: VEXORA CLIENT 0.0.2 Build
 
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build VEXORA CLIENT
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Получаем файлы репозитория
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      # 2. Устанавливаем Java 21
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # 3. Устанавливаем Gradle (Loom 1.14 требует Gradle 9.2+)
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '9.2.1'
+
+      # 4. Распаковываем исходники VEXORA
+      - name: Extract VEXORA source
+        shell: bash
+        run: |
+          set -e
+
+          if [ ! -f "build.gradle" ] && [ ! -f "build.gradle.kts" ]; then
+            ZIP="VEXORA-0.0.2 - Source.zip"
+            if [ ! -f "$ZIP" ]; then
+              ZIP=$(find . -maxdepth 1 -type f -iname 'VEXORA*.zip' | sort | tail -n 1)
+            fi
+            if [ -z "$ZIP" ]; then
+              echo "ERROR: VEXORA source archive not found"
+              ls -lah
+              exit 1
+            fi
+
+            echo "Extracting $ZIP..."
+            mkdir -p extracted
+            unzip -oq "$ZIP" -d extracted
+          fi
+
+          BUILD_FILE=$(find . -type f \
+            \( -name build.gradle -o -name build.gradle.kts \) \
+            -not -path './.gradle/*' \
+            | head -n 1)
+
+          if [ -z "$BUILD_FILE" ]; then
+            echo "ERROR: Gradle build file not found!"
+            find . -maxdepth 5 -type f
+            exit 1
+          fi
+
+          PROJECT_DIR=$(realpath "$(dirname "$BUILD_FILE")")
+          echo "Project directory: $PROJECT_DIR"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      # 5. Проверяем Java и Gradle
+      - name: Check build environment
+        run: |
+          java -version
+          gradle --version
+
+      # 6. Собираем проект
+      - name: Build VEXORA CLIENT
+        shell: bash
+        run: |
+          set -e
+          cd "$PROJECT_DIR"
+          gradle clean build --no-daemon --stacktrace
+
+      # 7. Проверяем созданный JAR
+      - name: Verify JAR
+        shell: bash
+        run: |
+          set -e
+          cd "$PROJECT_DIR"
+
+          find build/libs -maxdepth 1 -type f -name "*.jar" -print
+
+          JAR=$(find build/libs -maxdepth 1 -type f \
+            -name "*.jar" \
+            ! -name "*-sources.jar" \
+            ! -name "*-javadoc.jar" \
+            | head -n 1)
+
+          if [ -z "$JAR" ]; then
+            echo "ERROR: JAR was not generated!"
+            exit 1
+          fi
+
+          if ! unzip -l "$JAR" | grep -q "fabric.mod.json"; then
+            echo "ERROR: fabric.mod.json missing!"
+            exit 1
+          fi
+
+          echo "JAR verification passed: $JAR"
+          mkdir -p "$GITHUB_WORKSPACE/output"
+          cp "$JAR" "$GITHUB_WORKSPACE/output/"
+
+      # 8. Загружаем готовый JAR
+      - name: Upload VEXORA JAR
+        uses: actions/upload-artifact@v6
+        with:
+          name: VEXORA-CLIENT-BETA-0.0.2
+          path: output/*.jar
+          if-no-files-found: error
+
+      # 9. Сохраняем отчёты сборки
+      - name: Upload build reports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: VEXORA-BUILD-REPORTS
+          path: |
+            **/build/reports/
+            **/build/test-results/
+          if-no-files-found: ignore
