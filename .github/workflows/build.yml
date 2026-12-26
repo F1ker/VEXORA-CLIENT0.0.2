@@ -1,1 +1,40 @@
+name: build
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  jar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Unpack source ZIP if present
+        run: |
+          ZIP=$(ls VEXORA*.zip 2>/dev/null | head -n 1)
+          if [ ! -f build.gradle ] && [ -n "$ZIP" ]; then unzip -oq "$ZIP"; fi
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v5
+        with: { gradle-version: '9.2.1' }
+      - name: Generate Gradle Wrapper
+        run: gradle wrapper --gradle-version 9.2.1
+      - name: Build
+        run: ./gradlew build --stacktrace
+      - name: Verify JAR contents
+        run: |
+          JAR=build/libs/VEXORA-CLIENT-BETA-0.0.2.jar
+          test -f "$JAR"
+          for f in fabric.mod.json vexora/VexoraClient.class vexora/gui/ClickGui.class \
+                   vexora/modules/AmbienceModule.class vexora/mixin/ClientWorldMixin.class \
+                   vexora.mixins.json vexora.accesswidener assets/vexora/shaders/core/sky.fsh \
+                   assets/vexora/lang/en_us.json assets/vexora/lang/ru_ru.json; do
+            unzip -l "$JAR" "$f"
+          done
+      - uses: actions/upload-artifact@v6
+        with: { name: vexora-jar, path: build/libs/VEXORA-CLIENT-BETA-0.0.2.jar, if-no-files-found: error }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: gradle-wrapper
+          include-hidden-files: true
+          path: |
+            gradlew
+            gradlew.bat
+            gradle/wrapper/
 
